@@ -1,0 +1,2 @@
+#compdef fss
+_arguments '(-d --depth)'{-d,--depth}'[display depth]:depth:' '(-j --threads)'{-j,--threads}'[worker threads]:threads:' '--follow-symlinks' '--one-file-system' '--count-links' '--apparent-size' '--allocated-size' '--exclude[exclude path]:pattern:' '--format=[output format]:format:(tree plain json csv)' '*:path:_files'
