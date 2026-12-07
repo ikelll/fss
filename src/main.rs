@@ -1,70 +1,78 @@
 use clap::Parser;
-use fss::{Node, ScanOptions, scan};
-use std::path::Path;
-fn print_tree(n: &Node, d: usize, l: usize, allocated: bool, rev: bool) {
-    println!(
-        "{}  [{}]",
-        n.path.display(),
-        Node::human_size(n.size(allocated), true)
-    );
-    if l >= d {
-        return;
-    }
-    let mut c = n.children.clone();
-    c.sort_by_key(|x| x.size(allocated));
-    if !rev {
-        c.reverse()
-    }
-    for x in c {
-        println!(
-            "{}{}",
-            "  ".repeat(l + 1),
-            x.path
-                .file_name()
-                .unwrap_or(x.path.as_os_str())
-                .to_string_lossy()
-        );
-        print_tree(&x, d, l + 1, allocated, rev)
-    }
-}
-fn main() {
-    let a = cli::args::Args::parse();
-    let allocated = a.allocated_size && !a.apparent_size;
-    let o = ScanOptions {
-        follow_symlinks: a.follow_symlinks,
-        one_file_system: a.one_file_system,
-        count_links: a.count_links,
-        excludes: a.exclude,
+use cli::args::{Args, Format};
+use fss::ScanOptions;
+use fss::output::{
+    RenderOptions, escape_name, render_csv, render_json, render_plain, render_table,
+};
+use fss::scanner::scan_with_threads;
+use std::io::{self, IsTerminal};
+use std::process::ExitCode;
+use std::time::Instant;
+
+mod cli;
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    let scan_options = ScanOptions {
+        follow_symlinks: args.follow_symlinks,
+        one_file_system: args.one_file_system,
+        count_links: args.count_links,
+        excludes: args.exclude,
+        threads: args.threads,
     };
-    let mut failed = false;
-    for p in a.paths {
-        match scan(Path::new(&p), &o) {
-            Ok(n) => match a.format {
-                cli::args::Format::Json => match serde_json::to_string(&n) {
-                    Ok(s) => println!("{s}"),
-                    Err(e) => {
-                        eprintln!("serialization error: {e}");
-                        failed = true
-                    }
-                },
-                cli::args::Format::Csv => println!(
-                    "path,apparent,allocated,files,errors\n{},{},{},{},{}",
-                    n.path.display(),
-                    n.apparent,
-                    n.allocated,
-                    n.files,
-                    n.errors
-                ),
-                _ => print_tree(&n, a.depth, 0, allocated, a.reverse),
-            },
-            Err(e) => {
-                eprintln!("fss: {}: {e}", p);
-                failed = true
+    let stdout = io::stdout();
+    let tty = stdout.is_terminal();
+    let color = tty
+        && !args.no_color
+        && !args.ascii
+        && std::env::var_os("NO_COLOR").is_none()
+        && std::env::var_os("TERM").is_none_or(|term| term != "dumb");
+    let width = tty.then(|| {
+        terminal_size::terminal_size_of(&stdout)
+            .map(|(terminal_size::Width(columns), _)| usize::from(columns))
+            .or_else(|| std::env::var("COLUMNS").ok()?.parse().ok())
+            .unwrap_or(80)
+            .max(51)
+    });
+    let mut out = stdout.lock();
+    let mut status = ExitCode::SUCCESS;
+    for path in args.paths {
+        let started = Instant::now();
+        let (root, threads) = match scan_with_threads(&path, &scan_options) {
+            Ok(result) => result,
+            Err(error) => {
+                eprintln!(
+                    "fss: {}: {error}",
+                    escape_name(path.as_os_str(), args.ascii)
+                );
+                status = ExitCode::from(2);
+                continue;
             }
+        };
+        let options = RenderOptions {
+            depth: if args.summary { 0 } else { args.depth },
+            allocated: args.allocated_size && !args.apparent_size,
+            reverse: args.reverse,
+            top: args.top,
+            ascii: args.ascii,
+            color,
+            width,
+            elapsed: started.elapsed(),
+            threads,
+        };
+        let result = match args.format {
+            Format::Tree => render_table(&root, &options, &mut out),
+            Format::Plain => render_plain(&root, &options, &mut out),
+            Format::Json => render_json(&root, &mut out),
+            Format::Csv => render_csv(&root, &mut out),
+        };
+        if let Err(error) = result {
+            if error.kind() == io::ErrorKind::BrokenPipe {
+                return status;
+            }
+            eprintln!("fss: output error: {error}");
+            status = ExitCode::from(2);
         }
     }
-    if failed {
-        std::process::exit(2)
-    }
+    status
 }
-mod cli;

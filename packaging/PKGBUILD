@@ -1,0 +1,9 @@
+pkgname=fss
+pkgver=0.4.0
+pkgrel=1
+pkgdesc='Read-only file space scanner'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+source=("$pkgname-$pkgver.tar.gz")
+build() { cargo build --release --locked; }
+package() { install -Dm755 target/release/fss "$pkgdir/usr/bin/fss"; }

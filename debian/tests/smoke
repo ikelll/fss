@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+fss --help >/dev/null
+printf test > "$AUTOPKGTEST_TMPDIR/file"
+fss --format json "$AUTOPKGTEST_TMPDIR" | grep 'apparent'

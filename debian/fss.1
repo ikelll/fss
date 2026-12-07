@@ -1,0 +1,24 @@
+.TH FSS 1 "December 2026" "fss 0.4.0" "User Commands"
+.SH NAME
+fss \- inspect file space usage
+.SH SYNOPSIS
+.B fss
+.RI [ OPTIONS ] [ PATH ... ]
+.SH DESCRIPTION
+FSS scans paths without modifying them. Apparent size is the default. Use \fB--allocated-size\fR for filesystem block allocation.
+.SH OPTIONS
+.TP
+.BR -d , --depth= N
+Limit displayed tree depth.
+.TP
+.BR -j , --threads= N
+Use N worker threads for root subdirectories.
+.TP
+.BR -L , --follow-symlinks
+Follow symbolic links and stop directory cycles.
+.TP
+.BR -x , --one-file-system
+Do not cross device boundaries.
+.TP
+.BR --format= FORMAT
+Select tree, plain, json, or csv output.

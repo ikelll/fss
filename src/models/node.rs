@@ -1,13 +1,23 @@
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize)]
 pub struct Node {
+    #[serde(serialize_with = "serialize_path")]
     pub path: PathBuf,
     pub apparent: u64,
     pub allocated: u64,
     pub files: u64,
     pub errors: u64,
     pub children: Vec<Node>,
+    #[serde(skip)]
+    pub is_dir: bool,
+}
+
+fn serialize_path<S>(path: &Path, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    serializer.serialize_str(&path.to_string_lossy())
 }
 impl Node {
     pub fn empty(path: PathBuf) -> Self {
@@ -18,6 +28,7 @@ impl Node {
             files: 0,
             errors: 0,
             children: Vec::new(),
+            is_dir: true,
         }
     }
     pub fn file(path: PathBuf, a: u64, b: u64) -> Self {
@@ -28,6 +39,7 @@ impl Node {
             files: 1,
             errors: 0,
             children: Vec::new(),
+            is_dir: false,
         }
     }
     pub fn add(&mut self, c: Node) {
