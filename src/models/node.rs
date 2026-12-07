@@ -1,91 +1,61 @@
+use serde::Serialize;
 use std::path::PathBuf;
-
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Node {
     pub path: PathBuf,
-    pub size: u64,
+    pub apparent: u64,
+    pub allocated: u64,
+    pub files: u64,
+    pub errors: u64,
     pub children: Vec<Node>,
 }
-
 impl Node {
-    pub fn new(path: PathBuf, size: u64, children: Vec<Node>) -> Self {
-        Self { path, size, children }
+    pub fn empty(path: PathBuf) -> Self {
+        Self {
+            path,
+            apparent: 0,
+            allocated: 0,
+            files: 0,
+            errors: 0,
+            children: Vec::new(),
+        }
     }
-
-    pub fn human_size(size: u64) -> String {
-        const KB: f64 = 1024.0;
-        const MB: f64 = KB * 1024.0;
-        const GB: f64 = MB * 1024.0;
-
-        let s = size as f64;
-
-        if s >= GB { format!("{:.2} GB", s / GB) }
-        else if s >= MB { format!("{:.2} MB", s / MB) }
-        else if s >= KB { format!("{:.2} KB", s / KB) }
-        else { format!("{} B", size) }
+    pub fn file(path: PathBuf, a: u64, b: u64) -> Self {
+        Self {
+            path,
+            apparent: a,
+            allocated: b,
+            files: 1,
+            errors: 0,
+            children: Vec::new(),
+        }
     }
-
-    pub fn print_tree(
-        &self,
-        prefix: &str,
-        is_last: bool,
-        max_depth: usize,
-        level: usize,
-        color: bool,
-    ) {
-        let size_str = Self::human_size(self.size);
-
-        if level == 0 {
-            println!("{}  [{}]", self.path.to_string_lossy(), size_str);
+    pub fn add(&mut self, c: Node) {
+        self.apparent = self.apparent.saturating_add(c.apparent);
+        self.allocated = self.allocated.saturating_add(c.allocated);
+        self.files = self.files.saturating_add(c.files);
+        self.errors = self.errors.saturating_add(c.errors);
+        self.children.push(c)
+    }
+    pub fn size(&self, a: bool) -> u64 {
+        if a { self.allocated } else { self.apparent }
+    }
+    pub fn human_size(bytes: u64, binary: bool) -> String {
+        let base = if binary { 1024.0 } else { 1000.0 };
+        let u = if binary {
+            ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
         } else {
-            let branch = if is_last { "└── " } else { "├── " };
-            print!("{}", prefix);
-            Self::print_entry(self, branch, color);
+            ["B", "KB", "MB", "GB", "TB", "PB", "EB"]
+        };
+        let (mut n, mut i) = (bytes as f64, 0);
+        while n >= base && i < 6 {
+            n /= base;
+            i += 1
         }
-
-        if level >= max_depth {
-            return;
-        }
-
-        let mut sorted = self.children.clone();
-        sorted.sort_by(|a, b| b.size.cmp(&a.size));
-
-        for (i, child) in sorted.iter().enumerate() {
-            let last = i == sorted.len() - 1;
-
-            let new_prefix = if level == 0 {
-                String::new()
-            } else if is_last {
-                format!("{}    ", prefix)
-            } else {
-                format!("{}│   ", prefix)
-            };
-
-            child.print_tree(&new_prefix, last, max_depth, level + 1, color);
-        }
-    }
-
-    fn print_entry(node: &Node, branch: &str, color: bool) {
-        let name = node
-            .path
-            .file_name()
-            .unwrap_or_else(|| node.path.as_os_str())
-            .to_string_lossy();
-
-        let is_dir = !node.children.is_empty() || node.path.is_dir();
-        let size = Self::human_size(node.size);
-
-        if color {
-            if is_dir {
-                // зелёный + reset
-                println!("{}{}{}{}  [{}]", branch, "\x1b[32m", name, "\x1b[0m", size);
-            } else {
-                // белый + reset
-                println!("{}{}{}{}  [{}]", branch, "\x1b[37m", name, "\x1b[0m", size);
-            }
+        if i == 0 {
+            format!("{} B", bytes)
         } else {
-            println!("{}{}  [{}]", branch, name, size);
+            format!("{n:.2} {}", u[i])
         }
     }
 }
-

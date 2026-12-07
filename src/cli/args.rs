@@ -1,85 +1,36 @@
-use std::env;
-
+use clap::{Parser, ValueEnum};
+#[derive(Parser, Debug)]
+#[command(name = "fss", version, about = "File space scanner")]
 pub struct Args {
-    pub path: String,
-    pub depth: usize,     
-    pub recursive: bool,  
+    #[arg(value_name = "PATH", default_value = ".")]
+    pub paths: Vec<String>,
+    #[arg(short = 'd', long, default_value_t = 1)]
+    pub depth: usize,
+    #[arg(short = 'L', long)]
+    pub follow_symlinks: bool,
+    #[arg(short = 'x', long)]
+    pub one_file_system: bool,
+    #[arg(long)]
+    pub count_links: bool,
+    #[arg(long, default_value_t = false)]
+    pub apparent_size: bool,
+    #[arg(long)]
+    pub allocated_size: bool,
+    #[arg(long)]
+    pub exclude: Vec<String>,
+    #[arg(long, default_value_t = false)]
+    pub summary: bool,
+    #[arg(long,value_enum,default_value_t=Format::Tree)]
+    pub format: Format,
+    #[arg(long)]
+    pub reverse: bool,
+    #[arg(long, default_value_t = false)]
+    pub no_color: bool,
 }
-
-impl Args {
-    pub fn parse() -> Self {
-        let mut args = env::args().skip(1);
-
-        let mut path = ".".into();
-        let mut depth: usize = 1;     
-        let mut recursive = false;
-
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--help" | "-h" => {
-                    Self::print_help();
-                    std::process::exit(0);
-                }
-
-                "--depth" | "-d" => {
-                    if let Some(d) = args.next() {
-                        depth = d.parse::<usize>().unwrap_or(0);
-                    }
-                }
-
-                "--recursive" | "-r" => {
-                    recursive = true;
-                }
-
-                _ => {
-                    path = arg;
-                }
-            }
-        }
-
-        Args { path, depth, recursive }
-    }
-
-    pub fn print_help() {
-        println!(
-r#"FSS — File Space Scanner
-
-Usage:
-  fss [PATH] [OPTIONS]
-
-Options:
-  -d N, --depth N     Set tree display depth. 0 = show only root
-  -h, --help          Show this help message
-
-Behavior:
-  - Scanning is ALWAYS full depth (infinite).
-  - Display depth is controlled by --depth.
-  - Without -r only one level is shown (even if depth > 1).
-
-Examples:
-  fss /etc
-  fss /var/log -d 0
-"#
-        );
-    }
-
-    pub fn use_color(&self) -> bool {
-        if let Ok(term) = std::env::var("TERM") {
-            if term.contains("xterm") || term.contains("color") || term.contains("vt") {
-                return atty::is(atty::Stream::Stdout);
-            }
-        }
-        false
-    }
+#[derive(ValueEnum, Clone, Debug)]
+pub enum Format {
+    Tree,
+    Plain,
+    Json,
+    Csv,
 }
-
-mod atty {
-    use libc::{isatty, STDOUT_FILENO};
-
-    pub enum Stream { Stdout }
-
-    pub fn is(_stream: Stream) -> bool {
-        unsafe { isatty(STDOUT_FILENO) == 1 }
-    }
-}
-

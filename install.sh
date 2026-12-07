@@ -1,59 +1,11 @@
 #!/usr/bin/env bash
-set -e
-
-REPO="ikelll/fss"
-BINARY="fss"
-INSTALL_DIR="/usr/bin"
-
-echo "Installing latest release of $BINARY from $REPO..."
-
-for cmd in curl unzip; do
-  if ! command -v "$cmd" >/dev/null 2>&1; then
-    echo "Error: $cmd is required"
-    exit 1
-  fi
-done
-
-ASSET_URL=$(
-  curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-    | grep browser_download_url \
-    | grep linux \
-    | grep glibc \
-    | grep zip \
-    | cut -d '"' -f 4 \
-    | head -n 1
-)
-
-if [ -z "$ASSET_URL" ]; then
-  echo "Error: could not find Linux ZIP asset in latest release"
-  exit 1
-fi
-
-echo "Found release asset:"
-echo "  $ASSET_URL"
-
-TMP_DIR=$(mktemp -d)
-trap 'rm -rf "$TMP_DIR"' EXIT
-
-ZIP_FILE="$TMP_DIR/release.zip"
-
-echo "Downloading..."
-curl -fL "$ASSET_URL" -o "$ZIP_FILE"
-
-echo "Extracting..."
-unzip -q "$ZIP_FILE" -d "$TMP_DIR"
-
-if [ ! -f "$TMP_DIR/$BINARY" ]; then
-  echo "Error: binary '$BINARY' not found in archive"
-  exit 1
-fi
-
-chmod +x "$TMP_DIR/$BINARY"
-
-echo "Installing to $INSTALL_DIR (requires sudo)..."
-sudo mv "$TMP_DIR/$BINARY" "$INSTALL_DIR/$BINARY"
-
-echo
-echo "$BINARY installed successfully"
-echo "Run:"
-echo "$BINARY --help"
+set -Eeuo pipefail
+repo=${FSS_REPO:-ikelll/fss}; version=${FSS_VERSION:-latest}; bin=fss
+case "$(uname -s):$(uname -m)" in Linux:x86_64) asset='fss-linux-glibc-2.31.zip';; *) echo 'no published binary for this platform; build with cargo' >&2; exit 1;; esac
+command -v curl >/dev/null || { echo 'curl is required' >&2; exit 1; }; command -v unzip >/dev/null || { echo 'unzip is required' >&2; exit 1; }
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+if [[ $version == latest ]]; then api="https://api.github.com/repos/$repo/releases/latest"; else api="https://api.github.com/repos/$repo/releases/tags/$version"; fi
+url=$(curl -fsSL "$api" | FSS_ASSET="$asset" python3 -c 'import json,sys; import os; d=json.load(sys.stdin); n=os.environ["FSS_ASSET"]; print(next(a["browser_download_url"] for a in d["assets"] if a["name"]==n))')
+curl --fail --location --proto '=https' --tlsv1.2 "$url" -o "$tmp/release.zip"
+unzip -q "$tmp/release.zip" -d "$tmp/out"; test -f "$tmp/out/$bin"
+dest=${FSS_INSTALL_DIR:-$HOME/.local/bin}; mkdir -p "$dest"; install -m 0755 "$tmp/out/$bin" "$dest/$bin"; echo "installed $dest/$bin"

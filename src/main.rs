@@ -1,57 +1,70 @@
-use std::path::PathBuf;
 use clap::Parser;
-
-mod models;
-use models::node::Node;
-
-#[derive(Parser, Debug)]
-#[command(author, version, about)]
-struct Args {
-    #[arg(default_value = ".")]
-    path: String,
-
-    #[arg(short = 'd', long, default_value = "0")]
-    depth: usize,
+use fss::{Node, ScanOptions, scan};
+use std::path::Path;
+fn print_tree(n: &Node, d: usize, l: usize, allocated: bool, rev: bool) {
+    println!(
+        "{}  [{}]",
+        n.path.display(),
+        Node::human_size(n.size(allocated), true)
+    );
+    if l >= d {
+        return;
+    }
+    let mut c = n.children.clone();
+    c.sort_by_key(|x| x.size(allocated));
+    if !rev {
+        c.reverse()
+    }
+    for x in c {
+        println!(
+            "{}{}",
+            "  ".repeat(l + 1),
+            x.path
+                .file_name()
+                .unwrap_or(x.path.as_os_str())
+                .to_string_lossy()
+        );
+        print_tree(&x, d, l + 1, allocated, rev)
+    }
 }
-
-
-fn build_tree(path: &PathBuf) -> Node {
-    let metadata = std::fs::metadata(path).unwrap();
-    let mut size = metadata.len();
-    let mut children = Vec::new();
-
-    if metadata.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(path) {
-            for entry in entries.flatten() {
-                let child_path = entry.path();
-                let child = build_tree(&child_path);
-                size += child.size;
-                children.push(child);
+fn main() {
+    let a = cli::args::Args::parse();
+    let allocated = a.allocated_size && !a.apparent_size;
+    let o = ScanOptions {
+        follow_symlinks: a.follow_symlinks,
+        one_file_system: a.one_file_system,
+        count_links: a.count_links,
+        excludes: a.exclude,
+    };
+    let mut failed = false;
+    for p in a.paths {
+        match scan(Path::new(&p), &o) {
+            Ok(n) => match a.format {
+                cli::args::Format::Json => match serde_json::to_string(&n) {
+                    Ok(s) => println!("{s}"),
+                    Err(e) => {
+                        eprintln!("serialization error: {e}");
+                        failed = true
+                    }
+                },
+                cli::args::Format::Csv => println!(
+                    "path,apparent,allocated,files,errors\n{},{},{},{},{}",
+                    n.path.display(),
+                    n.apparent,
+                    n.allocated,
+                    n.files,
+                    n.errors
+                ),
+                _ => print_tree(&n, a.depth, 0, allocated, a.reverse),
+            },
+            Err(e) => {
+                eprintln!("fss: {}: {e}", p);
+                failed = true
             }
         }
     }
-
-    Node::new(path.clone(), size, children)
-}
-
-fn main() {
-    let args = Args::parse();
-
-    let root_path = PathBuf::from(&args.path);
-
-    if !root_path.exists() {
-        eprintln!("oшибка: путь '{}' не существует", args.path);
-        std::process::exit(1);
+    if failed {
+        std::process::exit(2)
     }
-
-    let root = build_tree(&root_path);
-
-    root.print_tree(
-        "",              // prefix
-        true,            // is_last
-        args.depth,      // max_depth
-        0,               // level
-        true // color
-    );
 }
-
+mod cli;

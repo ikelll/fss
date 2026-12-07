@@ -1,63 +1,30 @@
-# File Space Scanner
-```text
-███████╗███████╗███████╗
-██╔════╝██╔════╝██╔════╝
-█████╗  ███████╗███████╗
-██╔══╝  ╚════██║╚════██║
-██║     ███████║███████║
-╚═╝     ╚══════╝╚══════╝                        
-``` 
+# FSS
 
+FSS is a Rust file-space scanner. It performs an iterative traversal so deeply nested directories cannot exhaust the call stack, does not follow symbolic links by default, and reports apparent and allocated bytes.
 
-#### **FSS — File Space Scanner**
+## Build and run
 
-*FSS (File Space Scanner)*  - tool for displays a list of all file systems by device name, reports their size, used and free space, and mount points. Convenient tree-like output.
-Output example:
-```bash
-./fss -d 1
-.  [114.30 MB]
-├── deps  [67.84 MB]
-├── build  [23.23 MB]
-├── fss  [12.72 MB]
-├── incremental  [8.82 MB]
-├── libfss.rlib  [1.57 MB]
-├── .fingerprint  [125.13 KB]
-├── examples  [4.00 KB]
-├── fss.d  [256 B]
-├── libfss.d  [240 B]
-└── .cargo-lock  [0 B]
+```sh
+cargo build --release
+./target/release/fss --depth 2 /var
+./target/release/fss --allocated-size --format json /home
+./target/release/fss --one-file-system --exclude node_modules .
 ```
 
-Usage:
-```bash
-  fss [PATH] [OPTIONS]
-```
-Options:
-  -d N, --depth N     Set tree display depth. 0 = show only root
-  -h, --help          Show this help message
+`--apparent-size` is the default. `--allocated-size` uses `st_blocks * 512` on Unix. This describes filesystem allocation metadata and cannot represent unique physical space on every CoW, compressed, or deduplicating filesystem. Hard links are counted once unless `--count-links` is supplied. Symlinks are inspected as directory entries and are never traversed unless `-L` is used.
 
-Behavior:
-  - Scanning is ALWAYS full depth (infinite).
-  - Display depth is controlled by --depth.
-  - Without -r only one level is shown (even if depth > 1).
+## CLI
 
-Examples:
-```bash
-  fss /etc
-  fss /var/log -d 
-```
-## How to install
-#### suport system: Ubuntu20.04+ Debian11+ Fedora33+ RHEL9+ arch-x86_64
+`-d, --depth N` limits tree display. `-L, --follow-symlinks` follows links. `-x, --one-file-system` stays on the root device. `--exclude PATTERN` excludes paths containing a pattern. `--format tree|plain|json|csv` selects output. `--reverse` reverses size ordering. `--count-links` counts every directory entry. Multiple paths are accepted. Results go to stdout and errors to stderr. JSON and CSV contain no terminal escape sequences.
 
-```
-curl -fsSL https://raw.githubusercontent.com/ikelll/fss/main/install.sh | bash
+A scan may encounter files that disappear or directories that deny access. Such entries are skipped and the `errors` field reports incomplete traversal. Exit status 2 indicates an error opening or scanning at least one requested path.
 
+## Development
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test
 ```
 
-
-## How to uninstall
-```
-curl -fsSL https://raw.githubusercontent.com/ikelll/fss/main/uninstall.sh | bash
-```
-
-
+The Linux-specific filesystem matrix and performance comparisons require a Linux test host. No benchmark claim is made without measurements on that host.
