@@ -1,0 +1,27 @@
+[package]
+name = "fss-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+fss = { path = ".." }
+serde_json = "1"
+
+[[bin]]
+name = "render"
+path = "fuzz_targets/render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sizes"
+path = "fuzz_targets/sizes.rs"
+test = false
+doc = false
+bench = false
