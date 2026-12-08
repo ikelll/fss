@@ -4,6 +4,10 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 #[derive(Clone, Debug, Default)]
@@ -13,6 +17,7 @@ pub struct ScanOptions {
     pub count_links: bool,
     pub excludes: Vec<String>,
     pub threads: usize,
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 #[cfg(unix)]
 fn id(m: &fs::Metadata) -> (u64, u64) {
@@ -54,17 +59,36 @@ pub fn scan_with_threads(path: &Path, o: &ScanOptions) -> io::Result<(Node, usiz
 }
 
 fn scan_sequential(path: &Path, o: &ScanOptions) -> io::Result<Node> {
+    scan_sequential_with_device(path, o, None)
+}
+
+fn scan_sequential_with_device(
+    path: &Path,
+    o: &ScanOptions,
+    root_device: Option<u64>,
+) -> io::Result<Node> {
     let meta = if o.follow_symlinks {
         fs::metadata(path)?
     } else {
         fs::symlink_metadata(path)?
     };
-    let dev = id(&meta).0;
+    let dev = root_device.unwrap_or_else(|| id(&meta).0);
     let mut seen = HashSet::new();
     let mut seen_dirs = HashSet::new();
     let mut frames = vec![Frame::Enter(path.to_path_buf(), meta)];
     let mut results: Vec<Node> = Vec::new();
     while let Some(f) = frames.pop() {
+        if o.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+        {
+            let mut partial = Node::empty(path.to_path_buf());
+            partial.errors = 1;
+            for child in results {
+                partial.add(child);
+            }
+            return Ok(partial);
+        }
         match f {
             Frame::Enter(p, m) => {
                 if excluded(&p, &o.excludes) {
@@ -120,7 +144,11 @@ fn scan_sequential(path: &Path, o: &ScanOptions) -> io::Result<Node> {
             }
         }
     }
-    results.pop().ok_or_else(|| io::Error::other("empty scan"))
+    let mut root = results
+        .pop()
+        .ok_or_else(|| io::Error::other("empty scan"))?;
+    sort_nodes_by_path(&mut root);
+    Ok(root)
 }
 
 fn scan_parallel(path: &Path, o: &ScanOptions) -> io::Result<(Node, usize)> {
@@ -133,41 +161,55 @@ fn scan_parallel(path: &Path, o: &ScanOptions) -> io::Result<(Node, usize)> {
         return scan_sequential(path, o).map(|root| (root, 1));
     }
     let entries = fs::read_dir(path)?;
-    let workers = o.threads.max(1);
-    let (sender, receiver) = mpsc::sync_channel::<fs::DirEntry>(workers.saturating_mul(4).max(1));
-    let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
+    let workers = o.threads.clamp(1, 64);
+    let mut senders = Vec::with_capacity(workers);
     let mut handles = Vec::with_capacity(workers);
     for _ in 0..workers {
-        let receiver = std::sync::Arc::clone(&receiver);
+        let (sender, receiver) = mpsc::sync_channel::<fs::DirEntry>(4);
+        senders.push(sender);
         let options = o.clone();
+        let root_device = id(&meta).0;
         handles.push(thread::spawn(move || {
             let mut out = Vec::new();
             loop {
-                let entry = receiver.lock().ok().and_then(|q| q.recv().ok());
-                let Some(entry) = entry else { break };
+                let Ok(entry) = receiver.recv() else { break };
                 if excluded(&entry.path(), &options.excludes) {
                     continue;
                 }
-                if let Ok(node) = scan_sequential(
+                match scan_sequential_with_device(
                     &entry.path(),
                     &ScanOptions {
                         threads: 1,
                         count_links: true,
                         ..options.clone()
                     },
+                    Some(root_device),
                 ) {
-                    out.push(node);
+                    Ok(node) => out.push(node),
+                    Err(_) => {
+                        let mut node = Node::empty(entry.path());
+                        node.errors = 1;
+                        out.push(node);
+                    }
                 }
             }
             out
         }));
     }
-    for entry in entries.flatten() {
-        if sender.send(entry).is_err() {
+    let mut dispatch_errors = 0;
+    for (index, entry) in entries.enumerate() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) => {
+                dispatch_errors += 1;
+                continue;
+            }
+        };
+        if senders[index % workers].send(entry).is_err() {
             break;
         }
     }
-    drop(sender);
+    drop(senders);
     let mut root = Node::empty(path.to_path_buf());
     for handle in handles {
         if let Ok(nodes) = handle.join() {
@@ -176,10 +218,19 @@ fn scan_parallel(path: &Path, o: &ScanOptions) -> io::Result<(Node, usize)> {
             }
         }
     }
+    root.errors = root.errors.saturating_add(dispatch_errors);
     if !o.count_links {
         deduplicate(&mut root);
     }
-    Ok((root, workers.min(o.threads.max(1))))
+    sort_nodes_by_path(&mut root);
+    Ok((root, workers))
+}
+
+fn sort_nodes_by_path(node: &mut Node) {
+    node.children.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    for child in &mut node.children {
+        sort_nodes_by_path(child);
+    }
 }
 
 fn deduplicate(node: &mut Node) {
@@ -307,5 +358,24 @@ mod tests {
             (sequential.apparent, sequential.files),
             (parallel.apparent, parallel.files)
         );
+    }
+
+    #[test]
+    fn parallel_scan_deduplicates_links_across_workers() {
+        let dir = tempdir().unwrap();
+        fs::create_dir(dir.path().join("a")).unwrap();
+        fs::create_dir(dir.path().join("b")).unwrap();
+        fs::write(dir.path().join("a/source"), b"shared").unwrap();
+        fs::hard_link(dir.path().join("a/source"), dir.path().join("b/link")).unwrap();
+        let node = scan(
+            dir.path(),
+            &ScanOptions {
+                threads: 2,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(node.files, 1);
+        assert_eq!(node.apparent, 6);
     }
 }
