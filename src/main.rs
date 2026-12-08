@@ -7,18 +7,26 @@ use fss::output::{
 use fss::scanner::scan_with_threads;
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
+use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Instant;
 
 mod cli;
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
+    {
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&cancelled));
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&cancelled));
+    }
     let scan_options = ScanOptions {
         follow_symlinks: args.follow_symlinks,
         one_file_system: args.one_file_system,
         count_links: args.count_links,
         excludes: args.exclude,
         threads: args.threads,
+        cancel: Some(cancelled),
     };
     let stdout = io::stdout();
     let tty = stdout.is_terminal();
